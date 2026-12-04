@@ -57,6 +57,14 @@ jobs:
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost
           df -h /
 
+      - name: Prepare Rust toolchain
+        run: |
+          rustup toolchain install 1.96.1 --profile minimal
+          rustup target add --toolchain 1.96.1 aarch64-unknown-linux-musl
+          echo "RTL9617C_CARGO=$(rustup which --toolchain 1.96.1 cargo)" >> "$GITHUB_ENV"
+          "$(rustup which --toolchain 1.96.1 cargo)" --version
+          rustup target list --installed | grep aarch64 || true
+
       - name: Update and install feeds
         run: |
           ./scripts/feeds update -a
@@ -81,6 +89,7 @@ jobs:
       - name: Build firmware
         run: |
           export PATH="/usr/lib/llvm-18/bin:$PATH"
+          set -o pipefail
           make -j$(nproc) V=s 2>&1 | tee build.log
 
       - name: Collect artifacts
@@ -91,7 +100,6 @@ jobs:
           git archive --format=tar.gz --prefix=rtl9617c-immortalwrt/ HEAD > artifacts/rtl9617c-immortalwrt-source.tar.gz
           echo "=== built images ==="
           find bin -type f \( -name '*.itb' -o -name '*.bin' -o -name '*.tar.gz' \) 2>/dev/null | sort
-          # checksums
           ( cd artifacts && sha256sum $(find . -type f \( -name '*.itb' -o -name '*.bin' \) | sed 's#^\./##') > SHA256SUMS 2>/dev/null || true )
           cat artifacts/SHA256SUMS 2>/dev/null || true
 
