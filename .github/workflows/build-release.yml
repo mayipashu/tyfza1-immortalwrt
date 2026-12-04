@@ -69,8 +69,12 @@ jobs:
         run: |
           ./scripts/feeds update -a
           ./scripts/feeds install -a
-          # Force the user feed's tinc over the packages-feed version.
-          ./scripts/feeds install -a -f -p user
+          # Override feed packages with the user's forks (rtl9617c-user-feed):
+          #   tinc              -> mayipashu/tinc (config.toml, TCPOnly default)
+          #   rtp2httpd         -> mayipashu/rtp2httpd@687c125c (--proxy-logo default)
+          #   luci-app-rtp2httpd -> matching frontend
+          ./scripts/feeds uninstall tinc rtp2httpd luci-app-rtp2httpd
+          ./scripts/feeds install -f -p user tinc rtp2httpd luci-app-rtp2httpd
 
       - name: Configure target
         run: |
