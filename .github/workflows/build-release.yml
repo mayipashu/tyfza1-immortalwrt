@@ -1,0 +1,119 @@
+name: Build TYFZA1 firmware (ImmortalWrt)
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag (e.g. v0.9.0-beta.4)
+        required: true
+      replace_release:
+        description: Rebuild and replace assets of an existing release
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: firmware-${{ inputs.release_tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+      REPLACE_RELEASE: ${{ inputs.replace_release && 'true' || 'false' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Check release source
+        run: |
+          case "$RELEASE_TAG" in
+            v*) ;;
+            *) echo "::error::Release tag must start with v."; exit 1 ;;
+          esac
+          git check-ref-format "refs/tags/$RELEASE_TAG"
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && [ "$REPLACE_RELEASE" != true ]; then
+            echo "::error::Release $RELEASE_TAG already exists. Enable replace_release to rebuild."
+            exit 1
+          fi
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang-18 lld-18 llvm-18 flex bison g++ gawk \
+            gettext git libncurses-dev libssl-dev python3 python3-pip python3-setuptools \
+            python3-pyelftools python3-dev rsync unzip zlib1g-dev file wget curl \
+            device-tree-compiler u-boot-tools swig libelf-dev pkgconf \
+            cpio xz-utils zstd lz4 libzstd-dev time patch perl
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost
+          df -h /
+
+      - name: Update and install feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          # Force the user feed's tinc over the packages-feed version.
+          ./scripts/feeds install -a -f -p user
+
+      - name: Configure target
+        run: |
+          cp configs/tyfza1.config .config
+          make defconfig
+          echo "=== selected packages ==="
+          grep -E "^(CONFIG_TARGET_rtl9617c|CONFIG_PACKAGE_(openwrt-fttr|luci-app-fttr|lucky|rtp2httpd|tinc|easytier|n2n|syncthing|sing-box|filebrowser))=" .config || true
+
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: dl
+          key: immortalwrt-dl-${{ runner.os }}-${{ hashFiles('feeds.conf.default') }}
+          restore-keys: |
+            immortalwrt-dl-${{ runner.os }}-
+
+      - name: Build firmware
+        run: |
+          export PATH="/usr/lib/llvm-18/bin:$PATH"
+          make -j$(nproc) V=s 2>&1 | tee build.log
+
+      - name: Collect artifacts
+        run: |
+          mkdir -p artifacts
+          cp -r bin/targets/rtl9617c/generic artifacts/ 2>/dev/null || true
+          cp build.log artifacts/build.log
+          git archive --format=tar.gz --prefix=rtl9617c-immortalwrt/ HEAD > artifacts/rtl9617c-immortalwrt-source.tar.gz
+          echo "=== built images ==="
+          find bin -type f \( -name '*.itb' -o -name '*.bin' -o -name '*.tar.gz' \) 2>/dev/null | sort
+          # checksums
+          ( cd artifacts && sha256sum $(find . -type f \( -name '*.itb' -o -name '*.bin' \) | sed 's#^\./##') > SHA256SUMS 2>/dev/null || true )
+          cat artifacts/SHA256SUMS 2>/dev/null || true
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: firmware-and-build-log
+          path: |
+            artifacts/
+          retention-days: 14
+
+      - name: Publish release
+        if: success()
+        run: |
+          if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+              --target "$(git rev-parse HEAD)" --title "$RELEASE_TAG" --draft \
+              --notes "TYFZA1 2.5G ImmortalWrt firmware (FTTR + user packages)."
+          fi
+          gh release upload "$RELEASE_TAG" \
+            bin/targets/rtl9617c/generic/*.itb \
+            artifacts/rtl9617c-immortalwrt-source.tar.gz \
+            artifacts/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest
