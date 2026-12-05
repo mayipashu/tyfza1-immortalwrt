@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Release tag (e.g. v0.9.0-beta.4)
+        description: Release tag (e.g. v0.9.1-beta.1)
         required: true
       replace_release:
         description: Rebuild and replace assets of an existing release
@@ -53,7 +53,7 @@ jobs:
             gettext git libncurses-dev libssl-dev python3 python3-pip python3-setuptools \
             python3-pyelftools python3-dev rsync unzip zlib1g-dev file wget curl \
             device-tree-compiler u-boot-tools swig libelf-dev pkgconf \
-            cpio xz-utils zstd lz4 libzstd-dev time patch perl
+            cpio xz-utils zstd lz4 libzstd-dev time patch perl ccache
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost
           df -h /
 
@@ -64,6 +64,51 @@ jobs:
           echo "RTL9617C_CARGO=$(rustup which --toolchain 1.96.1 cargo)" >> "$GITHUB_ENV"
           "$(rustup which --toolchain 1.96.1 cargo)" --version
           rustup target list --installed | grep aarch64 || true
+
+      # ------------------------------------------------------------------
+      # Cache keys.  Rolling by week + feeds hash so the same key is reused
+      # within a week (actions/cache has a 10 GB limit; per-run keys would
+      # evict the useful copies).
+      # ------------------------------------------------------------------
+      - name: Compute cache keys
+        id: ck
+        run: |
+          echo "week=$(date +%Y%W)" >> "$GITHUB_OUTPUT"
+          echo "feeds=$(sha256sum feeds.conf.default | cut -c1-12)" >> "$GITHUB_OUTPUT"
+          mkdir -p .ccache
+
+      # ------------------------------------------------------------------
+      # Build cache: staging_dir/host* (host tools + rust/host toolchain,
+      # ~98 min to build) and staging_dir/tool* (cross toolchain, ~40 min).
+      # NOT target-*: those are per-build package install products.
+      # ------------------------------------------------------------------
+      - name: Restore build cache (toolchain + rust/host)
+        id: build-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            staging_dir/host*
+            staging_dir/tool*
+            .ccache
+          key: immortalwrt-build-${{ runner.os }}-${{ steps.ck.outputs.feeds }}-${{ steps.ck.outputs.week }}
+          restore-keys: |
+            immortalwrt-build-${{ runner.os }}-${{ steps.ck.outputs.feeds }}-
+            immortalwrt-build-${{ runner.os }}-
+
+      - name: Restore dl cache
+        id: dl-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: dl
+          key: immortalwrt-dl-${{ runner.os }}-${{ steps.ck.outputs.week }}
+          restore-keys: |
+            immortalwrt-dl-${{ runner.os }}-
+
+      - name: Report cache status
+        run: |
+          echo "build cache exact hit: ${{ steps.build-cache.outputs.cache-hit }}"
+          echo "dl cache exact hit:    ${{ steps.dl-cache.outputs.cache-hit }}"
+          ls -d staging_dir 2>/dev/null || echo "(no staging_dir yet)"
 
       - name: Update and install feeds
         run: |
@@ -83,24 +128,41 @@ jobs:
           echo "=== selected packages ==="
           grep -E "^(CONFIG_TARGET_rtl9617c|CONFIG_PACKAGE_(openwrt-fttr|luci-app-fttr|lucky|rtp2httpd|tinc|easytier|n2n|syncthing|sing-box|filebrowser))=" .config || true
 
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          path: dl
-          key: immortalwrt-dl-${{ runner.os }}-${{ hashFiles('feeds.conf.default') }}
-          restore-keys: |
-            immortalwrt-dl-${{ runner.os }}-
-
       - name: Build firmware
         run: |
           export PATH="/usr/lib/llvm-18/bin:$PATH"
           set -o pipefail
           make -j$(nproc) V=s 2>&1 | tee build.log
 
+      # ------------------------------------------------------------------
+      # Save the build cache even when the package build fails: the
+      # toolchain / rust-host work is already done and is the expensive part.
+      # Only save when we did NOT get an exact key hit (a hit means the key
+      # already exists and save would be a no-op / error).
+      # ------------------------------------------------------------------
+      - name: Save build cache (toolchain + rust/host)
+        if: always() && steps.build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          key: immortalwrt-build-${{ runner.os }}-${{ steps.ck.outputs.feeds }}-${{ steps.ck.outputs.week }}
+          path: |
+            staging_dir/host*
+            staging_dir/tool*
+            .ccache
+
+      - name: Save dl cache
+        if: always() && steps.dl-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          key: immortalwrt-dl-${{ runner.os }}-${{ steps.ck.outputs.week }}
+          path: dl
+
       - name: Collect artifacts
+        if: always()
         run: |
           mkdir -p artifacts
           cp -r bin/targets/rtl9617c/generic artifacts/ 2>/dev/null || true
-          cp build.log artifacts/build.log
+          cp build.log artifacts/build.log 2>/dev/null || true
           git archive --format=tar.gz --prefix=rtl9617c-immortalwrt/ HEAD > artifacts/rtl9617c-immortalwrt-source.tar.gz
           echo "=== built images ==="
           find bin -type f \( -name '*.itb' -o -name '*.bin' -o -name '*.tar.gz' \) 2>/dev/null | sort
