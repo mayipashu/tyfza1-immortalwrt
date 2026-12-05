@@ -11,7 +11,7 @@ ImmortalWrt 固件构建仓库。
 2. **补全中文界面**（`CONFIG_LUCI_LANG_zh_Hans` + 各应用 `luci-i18n-*-zh-cn`）
 3. **集成一套常用插件**（lucky / rtp2httpd / tinc / easytier / homeproxy / samba4 / n2n / nginx …）
 
-构建走 GitHub Actions，带缓存，一次冷构建约 3.5 小时，之后 **20–40 分钟**。
+构建走 GitHub Actions。
 
 ---
 
@@ -136,7 +136,7 @@ src-git user      https://github.com/mayipashu/rtl9617c-user-feed.git   # 自定
 
 ## 四、构建
 
-### 4.1 GitHub Actions（推荐）
+### 4.1 GitHub Actions
 
 推 `v*` tag 或手动 `workflow_dispatch`：
 
@@ -148,27 +148,13 @@ git push origin v0.9.1-beta.3
 工作流 `.github/workflows/build-release.yml`：
 
 1. 安装依赖（clang-18 / lld-18 / llvm-18 / rustup 1.96.1 + `aarch64-unknown-linux-musl`）
-2. **恢复构建缓存**（`staging_dir/host*` + `tool*` + `.ccache`）
+2. 恢复构建缓存（`staging_dir/host*` + `tool*` + `.ccache` + `dl`）
 3. `feeds update/install`（含同名包覆盖）
 4. `cp configs/tyfza1.config .config && make defconfig`
 5. `make -j$(nproc)`（带 `set -o pipefail`）
 6. 上传 artifact + 发布 Release
 
-### 4.2 缓存策略（把 3.5 小时压到 20–40 分钟）
-
-| 缓存路径 | 内容 | 省时 |
-| :--- | :--- | :--- |
-| `staging_dir/host*` | host 工具 + **rust/host 编译器** | ~98 分钟 |
-| `staging_dir/tool*` | 交叉工具链（gcc 14.4.0） | ~40 分钟 |
-| `.ccache` | 编译器缓存 | 包重编译加速 |
-| `dl/` | 源码包（约 2.2 GB） | 2–5 分钟 |
-
-- key 按 **feeds hash + 周号** 滚动（避免每次 run 存新副本刷爆 10 GB 配额）
-- `restore-keys` 前缀回退，提交变了也能命中上一代
-- `save` 用 `if: always()`，**即使包编译失败也会缓存工具链**
-- 刻意**不缓存 `target-*`**（固件包安装产物，每次都要重来）
-
-### 4.3 本地构建
+### 4.2 本地构建
 
 ```bash
 sudo apt install -y build-essential clang-18 lld-18 llvm-18 flex bison gawk \
@@ -192,24 +178,7 @@ make -j$(nproc) V=s
 
 ---
 
-## 五、已发布版本
-
-| Tag | 说明 |
-| :--- | :--- |
-| `v0.9.1-beta.3` | 补全 `luci-app-package-manager` / `luci-mod-admin-full` / `luci-proto-ppp` / `luci-proto-ipv6`（修复「系统 → 软件包」菜单缺失） |
-| `v0.9.1-beta.2` | 启用 LuCI 中文界面 + 补 `luci-app-firewall`（修复 homeproxy `tools/firewall.js` 404） |
-| `v0.9.1-beta.1` | 首个可用版（FTTR + 全套插件，界面为英文） |
-
-每个 Release 含：
-
-- `...-squashfs-sysupgrade.itb` —— **刷机用这个**（FIT+UBI 无损升级）
-- `...-initramfs-recovery.itb` —— 救砖用
-- `...-source.tar.gz` —— 源码快照
-- `SHA256SUMS` —— 校验
-
----
-
-## 六、刷机（lyq1996 免拆三件套）
+## 五、刷机（lyq1996 免拆三件套）
 
 > ⚠️ **两条铁律**
 > 1. **先备份再刷机**：把原厂分区完整下载保存（MAC、PON SN、WiFi/BOSA 校准、
@@ -240,7 +209,7 @@ make -j$(nproc) V=s
 
 ---
 
-## 七、踩坑记录
+## 六、踩坑记录
 
 完整记录见 **[docs/BUILD-PITFALLS.md](docs/BUILD-PITFALLS.md)**（19 个坑 + 速查表）。
 
@@ -253,14 +222,13 @@ make -j$(nproc) V=s
 | 7 | tinc fork 的 autotools 残缺（连续踩 HAVE_OPENSSL、PACKED） | **改用 meson**（fork 的主构建系统） |
 | 8 | meson 内嵌编译 lz4 → 打包报缺 `liblz4.so.1` | `-Dlz4=disabled` |
 | 9 | 仓库级 Actions 被禁用（API 报 enabled 但 422） | `PUT actions/permissions {enabled:true}` |
-| 13 | 构建 3.5 小时太慢 | 缓存 `staging_dir/host*` + `tool*` + `.ccache` |
 | 15 | `openwrt-fttr` main 分支 TYFZA1 是 stub | 用 `feat/tianyi-tyfza1` 分支 |
 | 18 | 应用没有中文界面 | `CONFIG_LUCI_LANG_zh_Hans=y` |
 | 19 | 只加翻译包 ≠ 有菜单/资源 | **必须显式加应用本体**（如 `luci-app-package-manager`、`luci-app-firewall`） |
 
 ---
 
-## 八、已知限制
+## 七、已知限制
 
 - `luci-app-filebrowser-service` 没有中文翻译（源码无 `po/`，约 15 个英文字符串）
 - `luci-app-mesh`、`luci-app-tinc` 界面是**源码硬编码中文**，不需要也不用翻译包
@@ -269,7 +237,7 @@ make -j$(nproc) V=s
 
 ---
 
-## 九、致谢
+## 八、致谢
 
 - [ImmortalWrt](https://github.com/immortalwrt/immortalwrt) —— 上游系统
 - [crysister/rtl9617c-immortalwrt](https://github.com/crysister/rtl9617c-immortalwrt) —— 本仓库基座
@@ -281,7 +249,7 @@ make -j$(nproc) V=s
 
 ---
 
-## 十、许可
+## 九、许可
 
 核心系统与自研软件包采用 **GPL-2.0** 开源；引用的上游 FTTR 组件保留其原有
 **Apache-2.0 / GPL-2.0** 协议。详见 [COPYING](COPYING) 及各组件目录的 LICENSE。
