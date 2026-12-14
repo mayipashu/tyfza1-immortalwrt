@@ -60,7 +60,7 @@ int rtl9617c_ni_wifi_detach(struct device *dev, unsigned int id)
 	rtl_fe_flush_port(ni->fe, endpoint->netdev);
 	ret = rtl_ni_dma_vp_drain_wait(&ni->dma);
 	if (ret)
-		return ret;
+		dev_warn(ni->dev, "Wi-Fi VP drain timed out: %d\n", ret);
 	usleep_range(1000, 2000);
 
 	for (c = 0; c < ni->qm.num_rxq; c++) {
@@ -239,12 +239,98 @@ u32 rtl9617c_ni_wifi_vp_read(struct device *dev, unsigned int slot)
 {
 	struct rtl9617c_ni *ni = dev_get_drvdata(dev);
 	struct rtl_ni_wifi_radio *radio;
+	u32 val = 0;
 
 	if (slot >= RTL_NI_WIFI_RADIOS)
 		return 0;
+	mutex_lock(&ni->lock);
 	radio = &ni->wifi_radio[slot];
-	if (!radio->active)
-		return 0;
-	return rtl_ni_dma_wifi_vp_reg_read(ni, radio->vp);
+	if (radio->active)
+		val = rtl_ni_dma_wifi_vp_reg_read(ni, radio->vp);
+	mutex_unlock(&ni->lock);
+	return val;
 }
 EXPORT_SYMBOL_GPL(rtl9617c_ni_wifi_vp_read);
+
+int rtl9617c_ni_wifi_register_reset(struct device *dev, unsigned int slot,
+				    const struct rtl9617c_ni_dma_reset_ops *ops,
+				    void *ctx)
+{
+	struct rtl9617c_ni *ni = dev_get_drvdata(dev);
+
+	if (!ni || slot >= RTL_NI_WIFI_RADIOS || !ops)
+		return -EINVAL;
+	mutex_lock(&ni->wifi_reset_lock);
+	ni->wifi_radio[slot].reset_ops = ops;
+	ni->wifi_radio[slot].reset_ctx = ctx;
+	mutex_unlock(&ni->wifi_reset_lock);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(rtl9617c_ni_wifi_register_reset);
+
+void rtl9617c_ni_wifi_unregister_reset(struct device *dev, unsigned int slot)
+{
+	struct rtl9617c_ni *ni = dev_get_drvdata(dev);
+
+	if (!ni || slot >= RTL_NI_WIFI_RADIOS)
+		return;
+	mutex_lock(&ni->wifi_reset_lock);
+	ni->wifi_radio[slot].reset_ops = NULL;
+	ni->wifi_radio[slot].reset_ctx = NULL;
+	mutex_unlock(&ni->wifi_reset_lock);
+}
+EXPORT_SYMBOL_GPL(rtl9617c_ni_wifi_unregister_reset);
+
+void rtl_ni_wifi_pre_dma_reset(struct rtl9617c_ni *ni)
+{
+	unsigned int slot;
+
+	mutex_lock(&ni->wifi_reset_lock);
+	for (slot = 0; slot < RTL_NI_WIFI_RADIOS; slot++) {
+		const struct rtl9617c_ni_dma_reset_ops *ops =
+			ni->wifi_radio[slot].reset_ops;
+
+		if (ops && ops->pre_reset)
+			ops->pre_reset(ni->wifi_radio[slot].reset_ctx);
+	}
+	mutex_unlock(&ni->wifi_reset_lock);
+}
+
+/* Caller holds ni->lock (and TX ring locks). */
+void rtl_ni_wifi_rearm_vps(struct rtl9617c_ni *ni)
+{
+	unsigned int slot;
+
+	for (slot = 0; slot < RTL_NI_WIFI_RADIOS; slot++) {
+		struct rtl_ni_wifi_radio *radio = &ni->wifi_radio[slot];
+		void __iomem *vp_regs;
+		int ret;
+
+		if (!radio->active || !radio->uplink)
+			continue;
+		memset(radio->uplink, 0, RTL_WIFI_UPLINK_DMA_BYTES);
+		dma_wmb();
+		ret = rtl_ni_dma_wifi_vp_start(&ni->dma, radio->vp,
+					       radio->uplink_dma,
+					       RTL_WIFI_UPLINK_ORDER, &vp_regs);
+		if (ret)
+			dev_err(ni->dev,
+				"Wi-Fi radio%u VP%u re-arm failed: %d\n",
+				slot, radio->vp, ret);
+	}
+}
+
+void rtl_ni_wifi_post_dma_reset(struct rtl9617c_ni *ni)
+{
+	unsigned int slot;
+
+	mutex_lock(&ni->wifi_reset_lock);
+	for (slot = 0; slot < RTL_NI_WIFI_RADIOS; slot++) {
+		const struct rtl9617c_ni_dma_reset_ops *ops =
+			ni->wifi_radio[slot].reset_ops;
+
+		if (ops && ops->post_reset)
+			ops->post_reset(ni->wifi_radio[slot].reset_ctx);
+	}
+	mutex_unlock(&ni->wifi_reset_lock);
+}

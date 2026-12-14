@@ -184,7 +184,7 @@ int __rtl_pon_puc_configure(struct rtl9617c_pon *pon)
 		pon->mode == RTL_PON_EPON_BI10G ? 100 : 82, 220);
 	if (ret)
 		goto unlock;
-	rtl_pon_update(pon->control, BIT(8), BIT(8));
+	rtl_pon_ctrl_update(pon, BIT(8), BIT(8));
 	udelay(500);
 	ret = readl_poll_timeout(pon->mac + BM_STATUS, status, status & BIT(0), 1, 100000);
 	if (ret)
@@ -305,6 +305,11 @@ ssize_t rtl_pon_puc_state(struct rtl9617c_pon *pon, char *buf)
 	unsigned int i;
 	int ret;
 
+	lockdep_assert_held(&pon->lock);
+	if (!rtl_pon_puc_ready(pon))
+		return sysfs_emit(buf, "configured=%u error=%d state=reset ni_report=%08x\n",
+				  pon->puc_configured, pon->puc_error,
+				  rtl9617c_ni_report_state(pon->ni_dev));
 	length = sysfs_emit(buf,
 		"configured=%u error=%d bm=%08x status=%08x config=%08x mode=%08x btc=%08x report=%08x thresholds=%08x/%08x limits=%08x/%08x/%08x backpressure=%08x valid=%08x/%08x/%08x/%08x agr=%08x/%08x ni_report=%08x\n",
 		pon->puc_configured, pon->puc_error, readl(pon->mac + BM_STATUS), readl(pon->mac + PUC_STATUS),

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include <linux/bitfield.h>
+#include <linux/bsearch.h>
 #include <linux/cpumask.h>
 #include <linux/delay.h>
 #include <linux/dma-mapping.h>
 #include <linux/etherdevice.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
+#include <linux/mfd/syscon.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/of_net.h>
@@ -47,11 +49,149 @@
 #define RTL_NI_XGE_MAX_FRAME_LEN_MASK	GENMASK(15, 0)
 #define RTL_NI_PKT_MIN_BYTES		64U
 
+static const struct regmap_range rtl_ni_readable_ranges[] = {
+	regmap_reg_range(0x1000, 0x1064),
+	regmap_reg_range(0x1100, 0x1238),
+	regmap_reg_range(0x1300, 0x1320),
+	regmap_reg_range(0x1400, 0x1428),
+	regmap_reg_range(0x1500, 0x1584),
+	regmap_reg_range(0x1600, 0x1658),
+	regmap_reg_range(0x1700, 0x178c),
+	regmap_reg_range(0x1900, 0x190c),
+	regmap_reg_range(0x1a00, 0x1a24),
+	regmap_reg_range(0x1b00, 0x1b58),
+	regmap_reg_range(0x1c00, 0x1cbc),
+	regmap_reg_range(0x1e00, 0x1e20),
+	regmap_reg_range(0x1f00, 0x1f50),
+	regmap_reg_range(0x2000, 0x2024),
+	regmap_reg_range(0x2100, 0x21b4),
+	regmap_reg_range(0x2200, 0x22a8),
+	regmap_reg_range(0x2300, 0x2430),
+	regmap_reg_range(0x2500, 0x25f8),
+	regmap_reg_range(0x2700, 0x2750),
+	regmap_reg_range(0x2800, 0x2838),
+	regmap_reg_range(0x2900, 0x2924),
+	regmap_reg_range(0x2980, 0x2988),
+	regmap_reg_range(0x29c0, 0x29c8),
+	regmap_reg_range(0x2a00, 0x2a08),
+	regmap_reg_range(0x2a40, 0x2a48),
+	regmap_reg_range(0x2a80, 0x2a88),
+	regmap_reg_range(0x2ac0, 0x2ac8),
+	regmap_reg_range(0x2b00, 0x2b08),
+	regmap_reg_range(0x2b40, 0x2b48),
+	regmap_reg_range(0x2b80, 0x2b88),
+	regmap_reg_range(0x2bc0, 0x2bc8),
+	regmap_reg_range(0x2c00, 0x2c08),
+	regmap_reg_range(0x2c40, 0x2c48),
+	regmap_reg_range(0x2c80, 0x2c88),
+	regmap_reg_range(0x2cc0, 0x2cc8),
+	regmap_reg_range(0x2d00, 0x2eec),
+	regmap_reg_range(0x2f00, 0x2f5c),
+	regmap_reg_range(0x3000, 0x315c),
+	regmap_reg_range(0x3200, 0x3348),
+	regmap_reg_range(0x3380, 0x33cc),
+	regmap_reg_range(0x3400, 0x3444),
+	regmap_reg_range(0x3480, 0x3488),
+	regmap_reg_range(0x3500, 0x36cc),
+	regmap_reg_range(0x3700, 0x3ab0),
+	regmap_reg_range(0x3c80, 0x3c8c),
+	regmap_reg_range(0x4000, 0x415c),
+	regmap_reg_range(0x4200, 0x4348),
+	regmap_reg_range(0x4380, 0x43cc),
+	regmap_reg_range(0x4400, 0x4444),
+	regmap_reg_range(0x4480, 0x4488),
+	regmap_reg_range(0x4500, 0x46cc),
+	regmap_reg_range(0x4700, 0x4ab0),
+	regmap_reg_range(0x4c80, 0x4c8c),
+	regmap_reg_range(0x5000, 0x515c),
+	regmap_reg_range(0x5200, 0x5348),
+	regmap_reg_range(0x5380, 0x53cc),
+	regmap_reg_range(0x5400, 0x5444),
+	regmap_reg_range(0x5480, 0x5488),
+	regmap_reg_range(0x5500, 0x56cc),
+	regmap_reg_range(0x5700, 0x5ab0),
+	regmap_reg_range(0x5c80, 0x5c8c),
+	regmap_reg_range(0x6000, 0x600c),
+	regmap_reg_range(0x6100, 0x6974),
+	regmap_reg_range(0x7000, 0x72fc),
+	regmap_reg_range(0x9000, 0x91ac),
+	regmap_reg_range(0x9300, 0x9344),
+	regmap_reg_range(0x9380, 0x93b8),
+	regmap_reg_range(0x9400, 0x9420),
+	regmap_reg_range(0x9480, 0x948c),
+	regmap_reg_range(0x94c0, 0x94cc),
+	regmap_reg_range(0x9500, 0x96e8),
+	regmap_reg_range(0x9700, 0x9760),
+	regmap_reg_range(0x9800, 0x9c68),
+	regmap_reg_range(0xa000, 0xa58c),
+	regmap_reg_range(0xa5c0, 0xa630),
+	regmap_reg_range(0xa650, 0xa6c0),
+	regmap_reg_range(0xa6e0, 0xa750),
+	regmap_reg_range(0xa770, 0xa7e0),
+	regmap_reg_range(0xa800, 0xa870),
+	regmap_reg_range(0xa890, 0xa900),
+	regmap_reg_range(0xa920, 0xa948),
+	regmap_reg_range(0xa960, 0xa988),
+	regmap_reg_range(0xa9a0, 0xa9c8),
+	regmap_reg_range(0xa9e0, 0xaa08),
+	regmap_reg_range(0xaa20, 0xaa50),
+	regmap_reg_range(0xaa60, 0xaa9c),
+	regmap_reg_range(0xaf00, 0xaf2c),
+	regmap_reg_range(0xaf40, 0xaf8c),
+	regmap_reg_range(0xafa0, 0xb12c),
+	regmap_reg_range(0xb140, 0xb158),
+	regmap_reg_range(0xb160, 0xb178),
+	regmap_reg_range(0xb180, 0xb19c),
+	regmap_reg_range(0xb200, 0xb28c),
+	regmap_reg_range(0xb2a0, 0xb2ac),
+	regmap_reg_range(0xc000, 0xc58c),
+	regmap_reg_range(0xc5c0, 0xc630),
+	regmap_reg_range(0xc650, 0xc6c0),
+	regmap_reg_range(0xc6e0, 0xc750),
+	regmap_reg_range(0xc770, 0xc7e0),
+	regmap_reg_range(0xc800, 0xc870),
+	regmap_reg_range(0xc890, 0xc900),
+	regmap_reg_range(0xc920, 0xc948),
+	regmap_reg_range(0xc960, 0xc988),
+	regmap_reg_range(0xc9a0, 0xc9c8),
+	regmap_reg_range(0xc9e0, 0xca08),
+	regmap_reg_range(0xca20, 0xca50),
+	regmap_reg_range(0xca60, 0xca9c),
+	regmap_reg_range(0xcf00, 0xcf2c),
+	regmap_reg_range(0xcf40, 0xcf8c),
+	regmap_reg_range(0xcfa0, 0xd12c),
+	regmap_reg_range(0xd140, 0xd158),
+	regmap_reg_range(0xd160, 0xd178),
+	regmap_reg_range(0xd180, 0xd19c),
+	regmap_reg_range(0xd200, 0xd28c),
+	regmap_reg_range(0xd2a0, 0xd2ac),
+	regmap_reg_range(0xe000, 0xe0b4),
+	regmap_reg_range(0xf000, 0xf0b4),
+};
+
+static int rtl_ni_range_cmp(const void *key, const void *elt)
+{
+	unsigned int reg = *(const unsigned int *)key;
+	const struct regmap_range *range = elt;
+
+	if (reg < range->range_min)
+		return -1;
+	return reg > range->range_max;
+}
+
+static bool rtl_ni_readable_reg(struct device *dev, unsigned int reg)
+{
+	return bsearch(&reg, rtl_ni_readable_ranges,
+		       ARRAY_SIZE(rtl_ni_readable_ranges),
+		       sizeof(*rtl_ni_readable_ranges), rtl_ni_range_cmp);
+}
+
 static const struct regmap_config rtl_ni_regmap_config = {
 	.reg_bits = 32,
 	.val_bits = 32,
 	.reg_stride = 4,
 	.max_register = RTL_NI_MAX_REGISTER,
+	.readable_reg = rtl_ni_readable_reg,
 	.fast_io = true,
 };
 
@@ -191,7 +331,7 @@ static enum hrtimer_restart rtl_ni_timer(struct hrtimer *timer)
 {
 	struct rtl9617c_ni *ni = container_of(timer, struct rtl9617c_ni, timer);
 	enum hrtimer_restart restart = HRTIMER_NORESTART;
-	bool need_restart = false;
+	bool need_restart = false, stuck_detected = false;
 	unsigned int c, q;
 	unsigned long flags;
 
@@ -218,6 +358,33 @@ static enum hrtimer_restart rtl_ni_timer(struct hrtimer *timer)
 		if (ring->stopped || ring->zc_skbs) {
 			bool zc_pending = rtl_ni_dma_ring_reclaim_timer(&ni->dma,
 									ring);
+			unsigned int hw = rtl_ni_dma_ring_hw_read(&ni->dma,
+								  ring);
+			unsigned int pending = (ring->head - hw) &
+					       RTL_NI_DMA_MASK;
+
+			if (pending >= 48 && hw == ring->last_hw) {
+				u32 dbg0 = rtl_ni_dma_debug0(&ni->dma);
+
+				if (rtl_ni_dma_is_stuck(&ni->dma)) {
+					if (++ring->stuck_ticks >= 50) {
+						ring->stuck_ticks = 0;
+						stuck_detected = true;
+					}
+				} else if (dbg0) {
+					if (++ring->stuck_ticks >= 2500) {
+						ring->stuck_ticks = 0;
+						ring->stuck_long = true;
+						stuck_detected = true;
+					}
+				} else {
+					ring->stuck_ticks = 0;
+				}
+			} else {
+				ring->last_hw = hw;
+				ring->stuck_ticks = 0;
+				ring->stuck_long = false;
+			}
 
 			if (ring->stopped) {
 				if (rtl_ni_dma_ring_avail(ring, 1))
@@ -230,6 +397,8 @@ static enum hrtimer_restart rtl_ni_timer(struct hrtimer *timer)
 		}
 		spin_unlock_irqrestore(&ring->lock, flags);
 	}
+	if (unlikely(stuck_detected))
+		schedule_work(&ni->tx_timeout_work);
 
 	spin_lock_irqsave(&ni->timer_lock, flags);
 	if (ni->tx_closing) {
@@ -279,7 +448,7 @@ netdev_tx_t rtl_ni_xmit_frame(struct rtl9617c_ni *ni, struct net_device *dev,
 	}
 
 	if (frame->oam || frame->raw_payload || frame->prefix_length > 0 ||
-	    num_rings <= 1)
+	    num_rings <= 1 || READ_ONCE(rtl_ni_tx_sg))
 		q = 0;
 	else if (multiq)
 		q = skb_get_queue_mapping(skb) % num_rings;
@@ -344,21 +513,27 @@ void rtl_ni_tx_restart(struct rtl9617c_ni *ni)
 	bool restarted = false;
 	int ret = 0;
 
+	rtl_ni_wifi_pre_dma_reset(ni);
+
 	mutex_lock(&ni->lock);
-	if (!ni->users || READ_ONCE(ni->tx_closing)) {
+	if (!ni->engine_started || !ni->users || READ_ONCE(ni->tx_closing)) {
 		mutex_unlock(&ni->lock);
+		rtl_ni_wifi_post_dma_reset(ni);
 		return;
 	}
 	rtl_ni_tx_rings_lock(ni, &flags);
 	rtl_ni_dma_stop(&ni->dma);
 	ret = rtl_ni_dma_start(&ni->dma);
 	if (!ret) {
+		rtl_ni_wifi_rearm_vps(ni);
 		for (q = 0; q < ni->dma.num_rings; q++)
 			rtl_ni_wake_ring(ni, &ni->dma.rings[q]);
 		restarted = true;
 	}
 	rtl_ni_tx_rings_unlock(ni, flags);
 	mutex_unlock(&ni->lock);
+
+	rtl_ni_wifi_post_dma_reset(ni);
 
 	if (ret)
 		dev_err(ni->dev, "TX DMA restart failed: %d\n", ret);
@@ -369,32 +544,62 @@ void rtl_ni_tx_restart(struct rtl9617c_ni *ni)
 /*
  * A stopped TX queue whose ring has room again was missed by the wake-up
  * path.  Wake it directly instead of resetting the whole DMA engine, which
- * drops every in-flight frame on all rings and re-arms the PE VPs.
+ * drops every in-flight frame on all rings and re-arms the PE/WFO VPs.
+ * Also skip a redundant reset when an earlier timeout work already cleared
+ * every ring and DMA_LSO is not stuck.
  */
 static bool rtl_ni_tx_soft_recover(struct rtl9617c_ni *ni)
 {
-	bool recovered = false;
+	bool any_still_stopped = false;
+	bool any_woken = false;
+	bool any_stuck_pending = false;
+	bool any_long_stuck = false;
 	unsigned long flags;
 	unsigned int q;
 
 	for (q = 0; q < ni->dma.num_rings; q++) {
 		struct rtl_ni_dma_ring *ring = &ni->dma.rings[q];
+		unsigned int hw, pending;
 
 		spin_lock_irqsave(&ring->lock, flags);
 		rtl_ni_dma_ring_reclaim(&ni->dma, ring);
+		hw = rtl_ni_dma_ring_hw_read(&ni->dma, ring);
+		pending = (ring->head - hw) & RTL_NI_DMA_MASK;
 		dev_warn_ratelimited(ni->dev,
 				     "TX ring %u: head=%u tail=%u hw=%u stopped=%d zc_skbs=%u timer_armed=%d\n",
-				     q, ring->head, ring->tail,
-				     rtl_ni_dma_ring_hw_read(&ni->dma, ring),
+				     q, ring->head, ring->tail, hw,
 				     ring->stopped, ring->zc_skbs,
 				     READ_ONCE(ni->timer_armed));
-		if (ring->stopped && rtl_ni_dma_ring_avail(ring, 1)) {
-			rtl_ni_wake_ring(ni, ring);
-			recovered = true;
+		if (pending >= 48) {
+			any_stuck_pending = true;
+			if (ring->stuck_long)
+				any_long_stuck = true;
+		} else {
+			ring->stuck_long = false;
+		}
+		if (ring->stopped) {
+			if (rtl_ni_dma_ring_avail(ring, 1)) {
+				rtl_ni_wake_ring(ni, ring);
+				any_woken = true;
+			} else {
+				any_still_stopped = true;
+			}
 		}
 		spin_unlock_irqrestore(&ring->lock, flags);
 	}
-	return recovered;
+
+	if (any_still_stopped ||
+	    (any_stuck_pending &&
+	     (rtl_ni_dma_is_stuck(&ni->dma) || any_long_stuck)))
+		return false;
+
+	if (any_woken)
+		dev_warn_ratelimited(ni->dev,
+				     "TX stall cleared by waking stopped ring, no DMA reset\n");
+	else
+		dev_warn_ratelimited(ni->dev,
+				     "TX timeout skipped: no ring stopped and DMA_LSO not stuck\n");
+	return true;
 }
 
 static void rtl_ni_tx_timeout_work_fn(struct work_struct *work)
@@ -402,12 +607,13 @@ static void rtl_ni_tx_timeout_work_fn(struct work_struct *work)
 	struct rtl9617c_ni *ni = container_of(work, struct rtl9617c_ni,
 					      tx_timeout_work);
 
+	if (READ_ONCE(ni->tx_closing))
+		return;
 	if (rtl_ni_tx_soft_recover(ni)) {
-		dev_warn_ratelimited(ni->dev,
-				     "TX stall cleared by waking stopped ring, no DMA reset\n");
 		rtl_ni_kick_timer(ni);
 		return;
 	}
+	rtl_ni_dma_dump_debug(&ni->dma);
 	rtl_ni_tx_restart(ni);
 }
 
@@ -600,18 +806,19 @@ static void rtl_ni_engine_stop(struct rtl9617c_ni *ni)
 	ni->rx_active = false;
 	for (c = 0; c < ni->qm.num_rxq; c++)
 		rtl_ni_irq_enable(ni, c, false);
+	rtl_ni_qm_stop(ni);
 	spin_unlock_irqrestore(&ni->rx_lock, flags);
 
 	for (c = 0; c < ni->qm.num_rxq; c++)
 		synchronize_irq(ni->qm.rxq[c].irq);
+	/* Allow in-flight L3QM DMA bursts to settle before disabling NAPI and
+	 * releasing RX page_pool buffers back to the allocator.
+	 */
+	usleep_range(1000, 2000);
 	for (c = 0; c < ni->qm.num_rxq; c++)
 		napi_disable(&ni->qm.rxq[c].napi);
 	hrtimer_cancel(&ni->timer);
 
-	spin_lock_irqsave(&ni->rx_lock, flags);
-	rtl_ni_qm_stop(ni);
-	spin_unlock_irqrestore(&ni->rx_lock, flags);
-	usleep_range(100, 200);
 	rtl_ni_qm_drain_slots(ni);
 
 	rtl_ni_tx_rings_lock(ni, &flags);
@@ -627,9 +834,12 @@ int rtl_ni_engine_get(struct rtl9617c_ni *ni)
 	int ret = 0;
 
 	mutex_lock(&ni->lock);
-	if (!ni->users) {
+	if (!ni->engine_started) {
 		ret = rtl_ni_engine_start(ni);
-		started = !ret;
+		if (!ret) {
+			ni->engine_started = true;
+			started = true;
+		}
 	}
 	if (!ret)
 		ni->users++;
@@ -642,8 +852,15 @@ int rtl_ni_engine_get(struct rtl9617c_ni *ni)
 void rtl_ni_engine_put(struct rtl9617c_ni *ni)
 {
 	mutex_lock(&ni->lock);
-	if (!WARN_ON_ONCE(!ni->users) && !--ni->users)
-		rtl_ni_engine_stop(ni);
+	if (!WARN_ON_ONCE(!ni->users))
+		ni->users--;
+	/*
+	 * Keep the shared NI/L3QM/DMA/FE dataplane initialized across runtime
+	 * port bounces (e.g. /etc/init.d/network restart).  Pulsing TAURUS
+	 * QM_RESET_BIT at runtime after traffic has flowed wedges the NE AXI
+	 * fabric and breaks active PE/WFO consumers; final teardown runs in
+	 * rtl_ni_shutdown() / rtl_ni_remove().
+	 */
 	mutex_unlock(&ni->lock);
 }
 
@@ -715,6 +932,12 @@ static int rtl_ni_probe(struct platform_device *pdev)
 		dev_err(dev, "devm_mutex_init(lock) failed: %d\n", ret);
 		return ret;
 	}
+	ret = devm_mutex_init(dev, &ni->wifi_reset_lock);
+	if (ret) {
+		dev_err(dev, "devm_mutex_init(wifi_reset_lock) failed: %d\n",
+			ret);
+		return ret;
+	}
 	ret = devm_mutex_init(dev, &ni->mib_lock);
 	if (ret) {
 		dev_err(dev, "devm_mutex_init(mib_lock) failed: %d\n", ret);
@@ -747,17 +970,54 @@ static int rtl_ni_probe(struct platform_device *pdev)
 			PTR_ERR(ni->dma.base));
 		return PTR_ERR(ni->dma.base);
 	}
+	{
+		struct resource *dma_axi_res;
+
+		dma_axi_res = platform_get_resource_byname(pdev, IORESOURCE_MEM,
+							   "dma-axi");
+		if (dma_axi_res) {
+			ni->dma.axi = devm_ioremap_resource(dev, dma_axi_res);
+			if (IS_ERR(ni->dma.axi)) {
+				dev_err(dev, "ioremap dma-axi failed: %ld\n",
+					PTR_ERR(ni->dma.axi));
+				return PTR_ERR(ni->dma.axi);
+			}
+		} else {
+			dev_warn(dev, "DT omits dma-axi; DMA_LSO AXI reorder not initialized\n");
+		}
+	}
 	ni->qm.axi = devm_platform_ioremap_resource_byname(pdev, "qm-axi");
 	if (IS_ERR(ni->qm.axi)) {
 		dev_err(dev, "ioremap qm-axi failed: %ld\n",
 			PTR_ERR(ni->qm.axi));
 		return PTR_ERR(ni->qm.axi);
 	}
-	ni->reset = devm_platform_ioremap_resource_byname(pdev, "reset");
-	if (IS_ERR(ni->reset)) {
-		dev_err(dev, "ioremap reset failed: %ld\n",
-			PTR_ERR(ni->reset));
-		return PTR_ERR(ni->reset);
+	{
+		struct resource *rst_res;
+
+		rst_res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "reset");
+		if (!rst_res)
+			return -EINVAL;
+		if (((rst_res->start >> 32) == 0 || (rst_res->start >> 32) == 4) &&
+		    (rst_res->start & 0xffffffffULL) >= RTL_GLOBAL_BASE_PHYS &&
+		    (rst_res->start & 0xffffffffULL) < RTL_GLOBAL_BASE_PHYS + 0x1000ULL) {
+			struct regmap *glb;
+
+			glb = syscon_regmap_lookup_by_compatible("realtek,taurus-soc");
+			if (!IS_ERR(glb)) {
+				ni->glb = glb;
+				ni->reset_off = (u32)((rst_res->start & 0xffffffffULL) -
+						      RTL_GLOBAL_BASE_PHYS);
+			}
+		}
+		if (!ni->glb) {
+			ni->reset = devm_platform_ioremap_resource_byname(pdev, "reset");
+			if (IS_ERR(ni->reset)) {
+				dev_err(dev, "ioremap reset failed: %ld\n",
+					PTR_ERR(ni->reset));
+				return PTR_ERR(ni->reset);
+			}
+		}
 	}
 	if (IS_ENABLED(CONFIG_RTL9617C_FE)) {
 		ni->fe_axi = devm_platform_ioremap_resource_byname(pdev, "fe-axi");
@@ -919,9 +1179,11 @@ static void rtl_ni_shutdown(struct platform_device *pdev)
 	}
 	rtnl_unlock();
 
+	cancel_work_sync(&ni->tx_timeout_work);
 	mutex_lock(&ni->lock);
-	if (ni->users) {
+	if (ni->engine_started) {
 		rtl_ni_engine_stop(ni);
+		ni->engine_started = false;
 		ni->users = 0;
 	}
 	mutex_unlock(&ni->lock);
@@ -939,6 +1201,13 @@ static void rtl_ni_remove(struct platform_device *pdev)
 	rtl_ni_ptp_cleanup();
 	rtl_ni_l2fe_unregister_ni();
 	cancel_work_sync(&ni->tx_timeout_work);
+	mutex_lock(&ni->lock);
+	if (ni->engine_started) {
+		rtl_ni_engine_stop(ni);
+		ni->engine_started = false;
+		ni->users = 0;
+	}
+	mutex_unlock(&ni->lock);
 	rtl_te_flow_debugfs_exit(&ni->te);
 	rtl_te_flow_set_sync(&ni->te, NULL, NULL);
 	rtl_fe_destroy(ni->fe);

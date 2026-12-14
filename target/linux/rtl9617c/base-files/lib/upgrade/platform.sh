@@ -10,9 +10,15 @@ platform_check_image() {
 	case "$board" in
 	youhua,pt1500-h10-2p5g|\
 	youhua,pt1500-h01-2p5g|\
-	tianyi,tyfza1-2p5g)
+	youhua,pt1570-h10-cu-2p5g|\
+	youhua,pt1570-h10-ct-2p5g|\
+	youhua,pt1570-r10-4ge|\
+	tianyi,tyfza1-2p5g|\
+	tianyi,tyfza1-4ge|\
+	tianyi,tyfza1-2p5g-asic|\
+	tianyi,tyfza1-4ge-asic|\
+	tianyi,tyfca1-2p5g)
 		fit_check_image "$1"
-		return $?
 		;;
 	*)
 		echo "Unsupported board: $board" >&2
@@ -27,7 +33,14 @@ platform_do_upgrade() {
 	case "$board" in
 	youhua,pt1500-h10-2p5g|\
 	youhua,pt1500-h01-2p5g|\
-	tianyi,tyfza1-2p5g)
+	youhua,pt1570-h10-cu-2p5g|\
+	youhua,pt1570-h10-ct-2p5g|\
+	youhua,pt1570-r10-4ge|\
+	tianyi,tyfza1-2p5g|\
+	tianyi,tyfza1-4ge|\
+	tianyi,tyfza1-2p5g-asic|\
+	tianyi,tyfza1-4ge-asic|\
+	tianyi,tyfca1-2p5g)
 		fit_do_upgrade "$1"
 		;;
 	*)

@@ -358,7 +358,7 @@ int rtl_pon_gpon_prepare_locked(struct rtl9617c_pon *pon)
 	/* GPON owns ANI+GPON; XGTC stays in reset. SerDes was configured first. */
 	writel(0, pon->gpon_control);
 	msleep(1);
-	writel(0x30e, pon->control);
+	rtl_pon_ctrl_update(pon, 0x3ff, 0x30e);
 	writel(3, pon->gpon_control);
 	msleep(1);
 	rtl_gpon_active(&io, false);
@@ -405,15 +405,17 @@ void rtl_pon_gpon_stop_locked(struct rtl9617c_pon *pon)
 	pon->itu_line_epoch++;
 	rtl_pon_itu_paths_invalidate(pon, pon->mode);
 	pon->gpon_omcc_ready = false;
-	writel(0, pon->mac + RTL_GPON_6088);
-	writel(0, pon->mac + RTL_GPON_6090);
 	rtl_pon_update(pon->top_irq + 4, BIT(0), 0);
-	rtl_gpon_active(&io, false);
+	if (rtl_pon_gpon_mac_ready(pon)) {
+		writel(0, pon->mac + RTL_GPON_6088);
+		writel(0, pon->mac + RTL_GPON_6090);
+		rtl_gpon_active(&io, false);
+	}
 	gpiod_set_value_cansleep(pon->tx_disable, 1);
 	if (recovering) {
 		/* Explicit stop aborts the owned PUC/GTC transaction, as deinit does. */
 		writel(0, pon->gpon_control);
-		rtl_pon_update(pon->control, BIT(8) | BIT(9), 0);
+		rtl_pon_ctrl_update(pon, BIT(8) | BIT(9), 0);
 		pon->mac_prepared = false;
 		pon->puc_configured = false;
 		pon->pdc_configured = false;

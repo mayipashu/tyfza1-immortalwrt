@@ -25,6 +25,7 @@
 #include <linux/bitmap.h>
 #include <linux/bits.h>
 #include <linux/device.h>
+#include <linux/mutex.h>
 #include <linux/regmap.h>
 #include <linux/spinlock.h>
 #include <linux/types.h>
@@ -226,6 +227,7 @@ struct dentry;
 #define RTL_TE_HOSTPOL_MIB_IN_BASE	0xC0u		/* + entry index */
 #define RTL_TE_HOSTPOL_MIB_EG_BASE	0xE0u		/* + entry index */
 #define RTL_TE_HOSTPOL_RATE_MAX		0x1F3FFFFu	/* 32767999 kbps */
+#define RTL_TE_HOSTPOL_BURST_MIN	64u		/* 16 KiB (256B units) */
 #define RTL_TE_HOSTPOL_VMETER_NONE	0xFFu
 #define RTL_TE_HOSTPOL_VMETER_AUTO	0xFFu
 #define RTL_TE_HOSTPOL_DIR_INGRESS	0u		/* SA host policing */
@@ -530,6 +532,7 @@ struct rtl_te_flow {
 	 */
 	struct rtl_te_hostpol hostpol[RTL_TE_HOSTPOL_ENTRIES];
 	/* L3TE POL2 64-slot (32 bidirectional groups) hardware audit MIBs. */
+	struct mutex audit_ctl_lock;
 	bool audit_enabled;
 	bool audit_pol2_cfg;
 	bool audit_pol1_dummy;

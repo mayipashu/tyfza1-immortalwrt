@@ -60,15 +60,6 @@
 		compatible = "operating-points-v2";
 		opp-shared;
 
-		/*
-		 * Keep OPP steps within the prediv=5 (5 MHz PFD, 1000..1200 MHz
-		 * VCO) CPLL envelope without high-VCO prediv=3 (1400..1800 MHz)
-		 * PLL swings:
-		 *  - 400/600/1200 MHz share CPLL=1200 MHz (div_cortex 3/2/1)
-		 *  - 500/1000 MHz share CPLL=1000 MHz (div_cortex 2/1)
-		 * Both groups scale with zero CPLL reset; 1100/1150 MHz allow
-		 * silicon-margin testing.
-		 */
 		opp-400000000 {
 			opp-hz = /bits/ 64 <400000000>;
 			clock-latency-ns = <20000000>;
@@ -81,8 +72,20 @@
 			opp-hz = /bits/ 64 <600000000>;
 			clock-latency-ns = <20000000>;
 		};
+		opp-700000000 {
+			opp-hz = /bits/ 64 <700000000>;
+			clock-latency-ns = <20000000>;
+		};
+		opp-800000000 {
+			opp-hz = /bits/ 64 <800000000>;
+			clock-latency-ns = <20000000>;
+		};
 		opp-1000000000 {
 			opp-hz = /bits/ 64 <1000000000>;
+			clock-latency-ns = <20000000>;
+		};
+		opp-1050000000 {
+			opp-hz = /bits/ 64 <1050000000>;
 			clock-latency-ns = <20000000>;
 		};
 		opp-1100000000 {
@@ -101,15 +104,19 @@
 
 	thermal-zones {
 		cpu-thermal {
-			polling-delay-passive = <500>;
 			polling-delay = <3000>;
 			thermal-sensors = <&cpu_thermal>;
 
 			trips {
-				cpu_passive: cpu-passive {
+				/*
+				 * Fixed 0.92 V CPU rail: passive cpufreq throttling is
+				 * intentionally omitted (see target/linux/rtl9617c/README.md).
+				 * Mark 105 C as a non-throttling "hot" warning trip.
+				 */
+				cpu_hot: cpu-hot {
 					temperature = <105000>;
 					hysteresis = <5000>;
-					type = "passive";
+					type = "hot";
 				};
 				cpu_crit: cpu-crit {
 					temperature = <120000>;
@@ -166,7 +173,7 @@
 		ranges;
 
 		soc_id: soc {
-			compatible = "realtek,taurus-soc";
+			compatible = "realtek,taurus-soc", "syscon";
 			reg = <0 0xf4320000 0 0x1000>;
 		};
 
@@ -385,6 +392,13 @@
 					function = "multi-fn";
 				};
 			};
+
+			spi0_fpga_pins: spi0-fpga {
+				data-signals {
+					pins = "GPIO_006", "GPIO_007", "PMUX_105";
+					function = "multi-fn";
+				};
+			};
 		};
 
 		spare_reg: spare@4f432945c {
@@ -423,7 +437,7 @@
 
 		watchdog: watchdog@f432901c {
 			compatible = "realtek,taurus-wdt";
-			reg = <0 0xf432901c 0 0x30>,
+			reg = <0 0xf432901c 0 0x34>,
 			      <0 0xf43200c0 0 0x4>;
 			interrupt-parent = <&per_ictl>;
 			interrupts = <TAURUS_IRQ_PER_WDT>;
@@ -1210,8 +1224,10 @@
 			      <4 0xf7001000 0 0x1000>,
 			      <4 0xf432d000 0 0x1000>,
 			      <4 0xf4320098 0 0x4>,
-			      <4 0xf432f000 0 0x1000>;
-			reg-names = "ni", "dma", "qm-axi", "reset", "fe-axi";
+			      <4 0xf432f000 0 0x1000>,
+			      <4 0xf432e000 0 0x1000>;
+			reg-names = "ni", "dma", "qm-axi", "reset", "fe-axi",
+				    "dma-axi";
 			interrupts = <GIC_SPI TAURUS_IRQ_GLB_QM_CPU_FIFO0_REQ IRQ_TYPE_LEVEL_HIGH>,
 				     <GIC_SPI TAURUS_IRQ_GLB_QM_CPU_FIFO1_REQ IRQ_TYPE_LEVEL_HIGH>,
 				     <GIC_SPI TAURUS_IRQ_GLB_QM_CPU_FIFO2_REQ IRQ_TYPE_LEVEL_HIGH>,

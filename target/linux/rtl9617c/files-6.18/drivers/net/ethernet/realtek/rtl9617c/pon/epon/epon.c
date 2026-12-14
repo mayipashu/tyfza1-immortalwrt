@@ -115,7 +115,7 @@ static void rtl_epon_csr_reset(struct rtl9617c_pon *pon)
 	msleep(100);
 	rtl_pon_update(pon->epon_control, reset | GENMASK(18, 16), reset | (3 << 16));
 	msleep(100);
-	writel(0x30f, pon->control);
+	rtl_pon_ctrl_update(pon, 0x3ff, 0x30f);
 	msleep(100);
 }
 
@@ -185,9 +185,9 @@ int rtl_pon_epon_prepare_locked(struct rtl9617c_pon *pon)
 	rtl_pon_update(pon->mac + TX_1G,
 		BIT(0) | BIT(1) | BIT(3) | GENMASK(23, 20) | BIT(25) | BIT(30), 0);
 	rtl_pon_update(pon->mac + MAX_PACKET_1G, GENMASK(13, 0), EPON_FRAME_LIMIT);
-	rtl_pon_update(pon->control, BIT(1), 0);
+	rtl_pon_ctrl_update(pon, BIT(1), 0);
 	msleep(1);
-	rtl_pon_update(pon->control, BIT(1), BIT(1));
+	rtl_pon_ctrl_update(pon, BIT(1), BIT(1));
 	if (pon->mode == RTL_PON_EPON_1G) {
 		status = readl(pon->mac + EPON_STATIC) & BIT(0);
 		rtl_pon_update(pon->mac + EPON_STATIC, BIT(0), status ^ BIT(0));
@@ -239,14 +239,19 @@ int rtl_pon_epon_traffic_locked(struct rtl9617c_pon *pon, bool enable)
 		ret = -EAGAIN;
 		goto unlock;
 	}
-	rtl_pon_update(pon->mac + RX_XG, BIT(7),
-		enable && pon->mode != RTL_PON_EPON_1G ? BIT(7) : 0);
-	rtl_pon_update(pon->mac + TX_XG, BIT(3),
-		enable && pon->mode == RTL_PON_EPON_BI10G ? BIT(3) : 0);
-	rtl_pon_update(pon->mac + RX_1G, BIT(0),
-		enable && pon->mode == RTL_PON_EPON_1G ? BIT(0) : 0);
-	rtl_pon_update(pon->mac + TX_1G, BIT(0),
-		enable && pon->mode != RTL_PON_EPON_BI10G ? BIT(0) : 0);
+	if (rtl_pon_epon_mac_ready(pon)) {
+		rtl_pon_update(pon->mac + RX_XG, BIT(7),
+			enable && pon->mode != RTL_PON_EPON_1G ? BIT(7) : 0);
+		rtl_pon_update(pon->mac + TX_XG, BIT(3),
+			enable && pon->mode == RTL_PON_EPON_BI10G ? BIT(3) : 0);
+		rtl_pon_update(pon->mac + RX_1G, BIT(0),
+			enable && pon->mode == RTL_PON_EPON_1G ? BIT(0) : 0);
+		rtl_pon_update(pon->mac + TX_1G, BIT(0),
+			enable && pon->mode != RTL_PON_EPON_BI10G ? BIT(0) : 0);
+	} else if (enable) {
+		ret = -EAGAIN;
+		goto unlock;
+	}
 	pon->traffic_enabled = enable;
 	if (rtl_epon_tx_apply(pon) && !ret)
 		ret = pon->epon_tx_error;
@@ -258,6 +263,15 @@ unlock:
 
 ssize_t rtl_pon_epon_state(struct rtl9617c_pon *pon, char *buf)
 {
+	lockdep_assert_held(&pon->lock);
+	if (!rtl_pon_mode_is_epon(pon->mode))
+		return -EOPNOTSUPP;
+	if (!rtl_pon_epon_mac_ready(pon))
+		return sysfs_emit(buf,
+			"prepared=%u error=%d epon_control=%08x state=reset crypto_llids=%08x crypto_error=%d rx_resets=%llu link_events=%llu tx_control_action=%u tx_control_error=%d\n",
+			pon->mac_prepared, pon->mac_error, readl(pon->epon_control),
+			pon->epon_crypto_llids, pon->epon_crypto_error, pon->epon_rx_resets,
+			pon->epon_link_events, pon->epon_tx_action, pon->epon_tx_error);
 	return sysfs_emit(buf,
 		"prepared=%u error=%d epon_control=%08x rx_xg=%08x tx_xg=%08x rx_1g=%08x tx_1g=%08x pcs_rx=%08x pcs_tx=%08x xg_fec=%08x fec_1g=%08x drop=%08x mib_ctrl=%08x mib_status=%08x rtt_rx=%08x rtt_tx=%08x crypto_llids=%08x crypto_error=%d rx_resets=%llu link_events=%llu tx_control_action=%u tx_control_error=%d\n",
 		pon->mac_prepared, pon->mac_error, readl(pon->epon_control),

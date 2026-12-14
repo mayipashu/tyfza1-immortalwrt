@@ -12,7 +12,7 @@ PKG_NAME:=mac80211
 
 PKG_SOURCE_VERSION:=7.2
 PKG_VERSION:=$(subst -,_,$(PKG_SOURCE_VERSION))
-PKG_RELEASE:=15
+PKG_RELEASE:=16
 PKG_LICENSE:=GPL-2.0-only
 PKG_LICENSE_FILES:=COPYING
 
@@ -336,6 +336,12 @@ ifeq ($(strip $(CONFIG_EXTERNAL_KERNEL_TREE)),"")
   ifeq ($(strip $(CONFIG_KERNEL_GIT_CLONE_URI)),"")
     define Build/Configure
 	  cmp $(PKG_BUILD_DIR)/include/linux/ath5k_platform.h $(LINUX_DIR)/include/linux/ath5k_platform.h
+	  $(foreach hdr,$(firstword $(wildcard $(PLATFORM_DIR)/files-$(KERNEL_PATCHVER)/include/linux/rtl9617c-wfo.h $(PLATFORM_DIR)/files/include/linux/rtl9617c-wfo.h)),\
+	    cmp -s $(hdr) $(LINUX_DIR)/include/linux/rtl9617c-wfo.h || { \
+	      echo "ERROR: $(LINUX_DIR)/include/linux/rtl9617c-wfo.h is out of sync with $(hdr)." >&2; \
+	      echo "       Run 'make target/linux/clean && make target/linux/compile' to refresh the kernel build tree." >&2; \
+	      exit 1; \
+	    })
     endef
   endif
 endif

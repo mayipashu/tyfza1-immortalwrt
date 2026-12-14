@@ -172,7 +172,8 @@ static void rtl_fe_action_pack(u32 *words, unsigned int word_count,
 			       action->egress_interface, napt6);
 	rtl_fe_action_set_mode(words, RTL_FE_IP_TTL_DEC, l3, napt6);
 	rtl_fe_action_set_mode(words, RTL_FE_IP_TTL_ZERO_DISCARD_EN, l3, napt6);
-	rtl_fe_action_set_mode(words, RTL_FE_MAC_DA_IDX_VLD, l3, napt6);
+	rtl_fe_action_set_mode(words, RTL_FE_MAC_DA_IDX_VLD,
+			       l3 && !action->mcast, napt6);
 	rtl_fe_action_set_mode(words, RTL_FE_MAC_DA_IDX, action->mac_da_index,
 			       napt6);
 	rtl_fe_action_set_mode(words, RTL_FE_CHK_MSK_PTR, action->check_mask,
@@ -661,6 +662,31 @@ int rtl_fe_age_read(struct rtl_fe *fe, unsigned int index, unsigned int *age)
 	*age = (rtl_fe_read(fe, rtl_fe_age_reg(index)) >> rtl_fe_age_shift(index)) &
 	       GENMASK(3, 0);
 	return 0;
+}
+
+int rtl_fe_age_row_read(struct rtl_fe *fe, unsigned int row,
+			u32 words[RTL_FE_AGE_ROW_WORDS])
+{
+	unsigned int i;
+	int ret;
+
+	ret = rtl_fe_indirect(fe, RTL_FE_AGE_CMD, RTL_NI_INDIRECT_ACCESS | row);
+	if (ret)
+		return ret;
+	for (i = 0; i < RTL_FE_AGE_ROW_WORDS; i++)
+		words[i] = rtl_fe_read(fe, RTL_FE_AGE_DATA - i * 4);
+	return 0;
+}
+
+int rtl_fe_age_row_write(struct rtl_fe *fe, unsigned int row,
+			 const u32 words[RTL_FE_AGE_ROW_WORDS])
+{
+	unsigned int i;
+
+	for (i = 0; i < RTL_FE_AGE_ROW_WORDS; i++)
+		rtl_fe_write(fe, RTL_FE_AGE_DATA - i * 4, words[i]);
+	return rtl_fe_indirect(fe, RTL_FE_AGE_CMD, RTL_NI_INDIRECT_ACCESS |
+			       RTL_NI_INDIRECT_WRITE | row);
 }
 
 int rtl_fe_cache_command(struct rtl_fe *fe, unsigned int index, u16 crc16,
@@ -1166,6 +1192,14 @@ int rtl_fe_smac_write(struct rtl_fe *fe, unsigned int index,
 {
 	return rtl_fe_table_write(fe, RTL_FE_CAM_CMD, (3 << 16) | index,
 				  RTL_FE_CAM_DATA, words, RTL_FE_SMAC_WORDS);
+}
+
+int rtl_fe_rx_counter_read(struct rtl_fe *fe, unsigned int index,
+			   u32 words[RTL_FE_RX_COUNTER_WORDS])
+{
+	return rtl_fe_table_read(fe, RTL_FE_RX_COUNTER_CMD, index,
+				 RTL_FE_RX_COUNTER_DATA, words,
+				 RTL_FE_RX_COUNTER_WORDS);
 }
 
 int rtl_fe_counter_read(struct rtl_fe *fe, unsigned int index,

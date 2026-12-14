@@ -4,6 +4,7 @@
 
 #include <linux/bitfield.h>
 #include <linux/bits.h>
+#include <linux/processor.h>
 #include <linux/regmap.h>
 #include <linux/types.h>
 
@@ -14,6 +15,8 @@
 #define RTL_NI_INDIRECT_TIMEOUT_US	100000
 
 /* L2FE PP / PLC / ARB / CLE / PONCLE */
+#define RTL_L2FE_PP_DPB_CTRL		0x1104
+#define RTL_L2FE_PP_DPB_LDPID_PATTERN	GENMASK(2, 0)
 #define RTL_L2FE_PP_IPPB_ACCESS		0x11dc
 #define RTL_L2FE_PP_IPPB_DATA		0x11e0
 #define RTL_L2FE_PP_IPPB_LSPID		GENMASK(5, 0)
@@ -25,6 +28,11 @@
 #define RTL_L2FE_PP_ILPB_DATA2		0x11f0
 #define RTL_L2FE_PP_ILPB_DATA3		0x11ec
 #define RTL_L2FE_PP_ILPB_DATA4		0x11e8
+#define RTL_L2FE_PP_DPB_CFG_ACCESS	0x11fc
+#define RTL_L2FE_PP_DPB_CFG_DATA	0x1200
+#define RTL_L2FE_PP_DPB_BYPASS		BIT(9)
+#define RTL_L2FE_PP_DPB_LDPID		GENMASK(8, 3)
+#define RTL_L2FE_PP_DPB_COS		GENMASK(2, 0)
 #define RTL_L2FE_ILPB_D0_8021P_MARK	BIT(31)
 #define RTL_L2FE_ILPB_D0_INNER_1P_SEL	GENMASK(30, 29)
 #define RTL_L2FE_ILPB_D0_DSCP_SEL	GENMASK(24, 23)
@@ -344,9 +352,11 @@
 #define RTL_NI_GLB_L3QMRX_DEMUX_SEL	GENMASK(7, 0)
 #define RTL_NI_L3QMRX_DEMUX_CFG0	0xa1c8
 #define RTL_NI_L3QMRX_DEMUX_PORT(p)	(0x0101U << (p))
+#define RTL_NI_GLB_NIRX_L3FE_DEMUX_CFG2	0xa1d8
 #define RTL_NI_GLB_NIRX_L3FE_DEMUX_CFG1	0xa1dc
 #define RTL_NI_GLB_NIRX_L3FE_DEMUX_CFG0	0xa1e0
 #define RTL_NI_GLB_NIRX_DEMUX_PORTS	GENMASK(15, 0)
+#define RTL_NI_GLB_NIRX_L3FE_DPQ_DEMUX_CFG2 0xa1e8
 #define RTL_NI_GLB_NIRX_L3FE_DPQ_DEMUX_CFG1 0xa1ec
 #define RTL_NI_GLB_NIRX_L3FE_DPQ_DEMUX_CFG0 0xa1f0
 #define RTL_NI_GLB_NITX_MISC_CFG	0xa1f4
@@ -454,6 +464,13 @@
 #define RTL_FE_CAM_DATA			0x3214
 #define RTL_FE_CAM_DATA_AUX		0x3218
 #define RTL_FE_CAM_AUX_L4_CSUM		BIT(16)
+#define RTL_FE_PP_PARSING_ERR_FWD_0	0x3240
+#define RTL_FE_PP_ERR_FWD_PKT_L3_LEN	GENMASK(15, 14)
+#define RTL_FE_PP_PARSING_ERR_FWD_1	0x3244
+#define RTL_FE_PP_ERR_FWD1_INNER_L3_LEN	GENMASK(3, 2)
+#define RTL_FE_PP_ERR_FWD1_L2TP_HDR	GENMASK(15, 14)
+#define RTL_FE_PP_ERR_FWD1_RDP_VER	GENMASK(17, 16)
+#define RTL_FE_PP_ERR_ACT_FORWARD	2U
 #define RTL_FE_TPID0			0x3278
 #define RTL_FE_TPID1			0x327c
 #define RTL_FE_TPID2			0x3280
@@ -467,6 +484,8 @@
 #define RTL_FE_PPP_CONFIG		0x3508
 #define RTL_FE_CONTROL			0x351c
 #define RTL_FE_MTU(n)			(0x3520 + ((n) / 2) * 4)
+#define RTL_FE_RX_COUNTER_CMD		0x35a4
+#define RTL_FE_RX_COUNTER_DATA		0x35c4
 #define RTL_FE_COUNTER_CMD		0x35c8
 #define RTL_FE_COUNTER_DATA		0x35e4
 #define RTL_FE_HASH_MODE		0x3700
@@ -532,10 +551,16 @@ static inline void rtl_ne_rmw(struct regmap *regs, unsigned int reg, u32 clear,
 static inline int rtl_ne_indirect(struct regmap *regs, unsigned int reg, u32 cmd,
 				  u32 busy)
 {
-	unsigned int status;
+	unsigned int status, i;
 
 	regmap_write(regs, reg, cmd);
-	return regmap_read_poll_timeout(regs, reg, status, !(status & busy), 1,
+	for (i = 0; i < 64; i++) {
+		regmap_read(regs, reg, &status);
+		if (!(status & busy))
+			return 0;
+		cpu_relax();
+	}
+	return regmap_read_poll_timeout(regs, reg, status, !(status & busy), 10,
 					RTL_NI_INDIRECT_TIMEOUT_US);
 }
 

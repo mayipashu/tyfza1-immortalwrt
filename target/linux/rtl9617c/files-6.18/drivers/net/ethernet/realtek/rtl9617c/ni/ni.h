@@ -113,6 +113,9 @@ struct rtl_ni_dma_ring {
 	unsigned int tail;
 	unsigned int zc_in_flight;
 	unsigned int zc_skbs;
+	u16 last_hw;
+	u16 stuck_ticks;
+	bool stuck_long;
 	bool idle_drain_armed;
 	bool stopped;
 };
@@ -120,6 +123,7 @@ struct rtl_ni_dma_ring {
 struct rtl_ni_dma {
 	struct device *dev;
 	void __iomem *base;
+	void __iomem *axi;
 	struct rtl_ni_dma_ring rings[RTL_NI_TX_RINGS];
 	unsigned int num_rings;
 };
@@ -282,6 +286,8 @@ struct rtl_ni_wifi_radio {
 	u16 bid_base;
 	bool pool_ready;
 	bool active;
+	const struct rtl9617c_ni_dma_reset_ops *reset_ops;
+	void *reset_ctx;
 };
 
 struct rtl_ni_qm {
@@ -293,6 +299,7 @@ struct rtl_ni_qm {
 	size_t lan_dq_size;
 	unsigned int lan_dq_bufs;
 	unsigned int num_rxq;
+	unsigned int wifi_radios;
 	struct rtl_ni_rxq rxq[RTL_NI_RX_QUEUES];
 	struct rtl_ni_pe_rx pe_rx[2];
 	bool ready;
@@ -306,6 +313,7 @@ struct rtl9617c_ni_port {
 	struct phylink_config phylink_config;
 	struct phy *serdes;
 	phy_interface_t interface;
+	int serdes_speed;
 	unsigned int id;
 	u8 mac_offset;
 	bool registered;
@@ -316,6 +324,8 @@ struct rtl9617c_ni_port {
 struct rtl9617c_ni {
 	struct device *dev;
 	struct regmap *regs;
+	struct regmap *glb;
+	u32 reset_off;
 	void __iomem *reset;
 	void __iomem *fe_axi;
 	struct net_device *napi_dev;
@@ -324,7 +334,9 @@ struct rtl9617c_ni {
 	spinlock_t tx_lock;
 	spinlock_t rx_lock;
 	struct mutex lock;
+	struct mutex wifi_reset_lock;
 	unsigned int users;
+	bool engine_started;
 	bool rx_active;
 	bool timer_armed;
 	bool tx_stopped;
@@ -357,6 +369,14 @@ struct rtl9617c_ni {
 	atomic_long_t tx_tso_pkts;
 	atomic_long_t tx_bounce_pkts;
 };
+
+static inline void rtl_ni_reset_rmw(struct rtl9617c_ni *ni, u32 clear, u32 set)
+{
+	if (ni->glb)
+		regmap_update_bits(ni->glb, ni->reset_off, clear | set, set);
+	else
+		writel((readl(ni->reset) & ~clear) | set, ni->reset);
+}
 
 static inline u32 rtl_ni_read(struct rtl9617c_ni *ni, unsigned int reg)
 {
@@ -394,6 +414,12 @@ void rtl_ni_notify_dma_reset(void);
 int rtl_ni_dma_alloc(struct rtl9617c_ni *ni);
 int rtl_ni_dma_start(struct rtl_ni_dma *dma);
 void rtl_ni_dma_stop(struct rtl_ni_dma *dma);
+u32 rtl_ni_dma_debug0(struct rtl_ni_dma *dma);
+bool rtl_ni_dma_is_stuck(struct rtl_ni_dma *dma);
+void rtl_ni_dma_dump_debug(struct rtl_ni_dma *dma);
+void rtl_ni_wifi_pre_dma_reset(struct rtl9617c_ni *ni);
+void rtl_ni_wifi_rearm_vps(struct rtl9617c_ni *ni);
+void rtl_ni_wifi_post_dma_reset(struct rtl9617c_ni *ni);
 void rtl_ni_dma_ring_reclaim(struct rtl_ni_dma *dma,
 			     struct rtl_ni_dma_ring *ring);
 unsigned int rtl_ni_dma_ring_hw_read(struct rtl_ni_dma *dma,
@@ -461,6 +487,8 @@ void rtl_ni_ports_rss_apply(void);
 void rtl_ni_mib_init(struct rtl9617c_ni *ni);
 void rtl_ni_mib_exit(struct rtl9617c_ni *ni);
 int rtl_ni_mib_update(struct rtl9617c_ni *ni, unsigned int port);
+int rtl_ni_mib_port_stats64(struct rtl9617c_ni *ni, unsigned int port,
+			    struct rtnl_link_stats64 *stats);
 int rtl_ni_get_sset_count(struct net_device *dev, int sset);
 void rtl_ni_get_strings(struct net_device *dev, u32 stringset, u8 *data);
 void rtl_ni_get_ethtool_stats(struct net_device *dev,

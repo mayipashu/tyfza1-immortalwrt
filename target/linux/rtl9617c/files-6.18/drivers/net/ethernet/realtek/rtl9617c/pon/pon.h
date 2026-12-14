@@ -12,6 +12,8 @@
 #include <linux/bitmap.h>
 #include <linux/gpio/consumer.h>
 #include <linux/mutex.h>
+#include <linux/regmap.h>
+#include <linux/u64_stats_sync.h>
 #include <linux/workqueue.h>
 #include "rtl9617c_io.h"
 #include "rtl9617c_itu.h"
@@ -88,7 +90,15 @@ struct rtl9617c_pon {
 	struct device *ni_dev;
 	struct device *bosa_dev;
 	char factory_serial_number[17];
+	char factory_vendor_id[17];
+	char factory_oam_model[17];
+	char factory_equipment_id[33];
+	char factory_hardware_version[33];
+	char factory_software_version[33];
+	char factory_omcc_version[17];
 	struct gpio_desc *tx_disable;
+	struct regmap *glb;
+	u32 control_off;
 	void __iomem *control;
 	void __iomem *mac;
 	void __iomem *epon_control;
@@ -131,6 +141,7 @@ struct rtl9617c_pon {
 	/* 0 idle, 1 capture PUC, 2 flush/reset, 3 restore saved PUC. */
 	u8 xgpon_recovery_phase;
 	u8 xgpon_recovery_retries;
+	u8 xgpon_auto_recover_retries;
 	struct rtl_xgtc_puc_saved xgpon_puc_saved;
 	enum rtl_pon_mode mode;
 	u8 uni_ports[4];
@@ -159,6 +170,13 @@ struct rtl9617c_pon {
 	u64 epon_rx_resets, epon_link_events;
 	unsigned long long epon_mib_total[42];
 	u64 epon_mib_generation;
+	struct delayed_work mib_work;
+	struct u64_stats_sync mib_syncp;
+	struct rtnl_link_stats64 mib_stats;
+	struct rtnl_link_stats64 mib_base;
+	u64 mib_gen;
+	enum rtl_pon_mode mib_mode;
+	bool mib_valid;
 	u16 epon_tx_action;
 	unsigned long epon_tx_until;
 	int epon_tx_error;
