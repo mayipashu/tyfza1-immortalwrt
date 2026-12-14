@@ -48,8 +48,18 @@ jobs:
 
       - name: Install build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential clang-18 lld-18 llvm-18 flex bison g++ gawk \
+          # The GitHub runner image ships third-party apt sources (Microsoft
+          # prod, Azure CLI, ...).  They intermittently return 403 Forbidden or
+          # "no longer signed", which aborts `apt-get update` with exit code 100
+          # before we install anything.  None of them are needed here, so drop
+          # them first and keep only the official Ubuntu archives.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list \
+                     /etc/apt/sources.list.d/azure-cli.list \
+                     /etc/apt/sources.list.d/*microsoft* \
+                     /etc/apt/sources.list.d/*azure* 2>/dev/null || true
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y -o Acquire::Retries=3 \
+            build-essential clang-18 lld-18 llvm-18 flex bison g++ gawk \
             gettext git libncurses-dev libssl-dev python3 python3-pip python3-setuptools \
             python3-pyelftools python3-dev rsync unzip zlib1g-dev file wget curl \
             device-tree-compiler u-boot-tools swig libelf-dev pkgconf \
